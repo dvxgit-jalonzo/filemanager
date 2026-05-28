@@ -38,8 +38,13 @@ class _SmsPageState extends State<SmsPage> {
     print("SIM COUNT: ${sims.length}");
     print("SIM DATA: $sims");
 
+    // 🔥 AUTO-SELECT KUNG IISA LANG ANG SIM SLOT
+    if (sims.length == 1) {
+      selectedSim = sims[0]['subscriptionId'];
+    }
     setState(() {});
   }
+
   Future<void> send() async {
     if (selectedSim == null) return;
 
@@ -71,31 +76,36 @@ class _SmsPageState extends State<SmsPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
 
-            const Text(
-              "Select SIM",
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-
-            const SizedBox(height: 10),
-
-            // SIM LIST (NEW RADIO GROUP SYSTEM)
-            RadioGroup<int>(
-              groupValue: selectedSim,
-              onChanged: (val) {
-                setState(() {
-                  selectedSim = val;
-                });
-              },
-              child: Column(
-                children: sims.map((sim) {
-                  return RadioListTile<int>(
-                    title: Text(sim['displayName'] ?? 'SIM'),
-                    subtitle: Text(sim['carrierName'] ?? ''),
-                    value: sim['subscriptionId'],
-                  );
-                }).toList(),
+            if (sims.isEmpty)
+              const Text("No SIM card detected")
+            else if (sims.length > 1) ...[
+              const Text(
+                "Select SIM",
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
               ),
-            ),
+              const SizedBox(height: 10),
+              RadioGroup<int>(
+                groupValue: selectedSim,
+                onChanged: (val) {
+                  setState(() { selectedSim = val; });
+                },
+                child: Column(
+                  children: sims.map((sim) {
+                    return RadioListTile<int>(
+                      title: Text(sim['displayName'] ?? 'SIM'),
+                      subtitle: Text(sim['carrierName'] ?? ''),
+                      value: sim['subscriptionId'],
+                    );
+                  }).toList(),
+                ),
+              ),
+            ] else ...[
+              // Kung iisa lang ang SIM, i-display na lang kung anong SIM ang gagamitin
+              Text(
+                "Using SIM: ${sims[0]['displayName']} (${sims[0]['carrierName']})",
+                style: const TextStyle(fontSize: 16, fontStyle: FontStyle.italic),
+              ),
+            ],
 
             const SizedBox(height: 20),
 
