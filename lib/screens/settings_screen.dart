@@ -96,7 +96,7 @@ class SettingsScreen extends StatelessWidget {
                           ShareParams(
                             text:
                                 'Try File Manager, a clean and fast way to browse photos, videos and files: '
-                                'https://play.google.com/store/apps/details?id=net.alonzosystem.filemanager',
+                                'https://play.google.com/store/apps/details?id=net.alonzosystem.filemanager.app',
                           ),
                         ),
                       ),

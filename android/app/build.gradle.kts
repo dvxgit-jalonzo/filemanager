@@ -38,7 +38,9 @@ android {
     }
 
     defaultConfig {
-        applicationId = "net.alonzosystem.filemanager"
+        // The app's id on Google Play and on phones; fixed once published.
+        // (namespace above is only the code's package and may differ.)
+        applicationId = "net.alonzosystem.filemanager.app"
         minSdk = 26 // Android 8.0
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
