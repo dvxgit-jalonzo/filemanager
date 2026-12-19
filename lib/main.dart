@@ -1,64 +1,77 @@
-import 'package:flutter/material.dart';
+import 'package:audio_service/audio_service.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'screens/home_screen.dart';
-import 'services/settings_service.dart';
 
-void main() async {
+import 'screens/home_screen.dart';
+import 'services/audio_controller.dart';
+import 'services/audio_handler.dart';
+import 'services/media_service.dart';
+import 'services/settings_service.dart';
+import 'theme/app_theme.dart';
+
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await SettingsService.init();
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  await Future.wait([SettingsService.init(), MediaService.instance.loadDeviceInfo()]);
+  MediaService.instance.listen(); // picture-in-picture and SD card events
+
+  // Music notification and lock-screen controls. The app still works if
+  // this fails, just without them.
+  try {
+    await AudioService.init(
+      builder: () => AppAudioHandler(AudioController.instance),
+      config: const AudioServiceConfig(
+        androidNotificationChannelId: 'net.alonzosystem.filemanager.music',
+        androidNotificationChannelName: 'Music playback',
+        androidNotificationIcon: 'drawable/ic_stat_music',
+        androidNotificationOngoing: true,
+        androidStopForegroundOnPause: true,
+      ),
+    );
+  } catch (e) {
+    debugPrint('Music notification unavailable: $e');
+  }
+
+  // Weak phones: keep fewer decoded pictures in memory.
+  final cache = PaintingBinding.instance.imageCache;
+  if (MediaService.instance.device.lowRam) {
+    cache.maximumSize = 200;
+    cache.maximumSizeBytes = 40 << 20;
+  } else {
+    cache.maximumSize = 500;
+    cache.maximumSizeBytes = 120 << 20;
+  }
+
   runApp(const FileManagerApp());
 }
 
-class FileManagerApp extends StatefulWidget {
+class FileManagerApp extends StatelessWidget {
   const FileManagerApp({super.key});
-
-  static FileManagerAppState? of(BuildContext context) =>
-      context.findAncestorStateOfType<FileManagerAppState>();
-
-  @override
-  State<FileManagerApp> createState() => FileManagerAppState();
-}
-
-class FileManagerAppState extends State<FileManagerApp> {
-  ThemeMode _themeMode = _loadThemeMode();
-
-  static ThemeMode _loadThemeMode() {
-    switch (SettingsService.instance.themeMode) {
-      case 'light': return ThemeMode.light;
-      case 'dark': return ThemeMode.dark;
-      default: return ThemeMode.system;
-    }
-  }
-
-  void refreshTheme() {
-    setState(() => _themeMode = _loadThemeMode());
-  }
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'File Manager',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF7C6AF7),
-          brightness: Brightness.light,
-        ),
-        useMaterial3: true,
+    final settings = SettingsService.instance;
+    return ListenableBuilder(
+      listenable: settings,
+      builder: (context, _) => MaterialApp(
+        title: 'File Manager',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.light(),
+        darkTheme: AppTheme.dark(),
+        themeMode: switch (settings.themeMode) {
+          'light' => ThemeMode.light,
+          'dark' => ThemeMode.dark,
+          _ => ThemeMode.system,
+        },
+        home: const PermissionGate(),
       ),
-      darkTheme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF7C6AF7),
-          brightness: Brightness.dark,
-        ),
-        useMaterial3: true,
-      ),
-      themeMode: _themeMode,
-      home: const PermissionGate(),
     );
   }
 }
 
+/// Asks for storage access before showing the app: "All files access" on
+/// Android 11+, the older storage permission on Android 8–10.
 class PermissionGate extends StatefulWidget {
   const PermissionGate({super.key});
 
@@ -67,63 +80,88 @@ class PermissionGate extends StatefulWidget {
 }
 
 class _PermissionGateState extends State<PermissionGate> {
-  bool _checking = true;
-  bool _granted = false;
+  bool? _granted;
+  late final AppLifecycleListener _lifecycle;
 
   @override
   void initState() {
     super.initState();
-    _checkPermission();
+    _check();
+    // The permission is granted on a system settings page; check again on return.
+    _lifecycle = AppLifecycleListener(onResume: _check);
   }
 
-  Future<void> _checkPermission() async {
-    final status = await Permission.manageExternalStorage.status;
-    setState(() {
-      _granted = status.isGranted;
-      _checking = false;
-    });
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
   }
 
-  Future<void> _requestPermission() async {
-    final status = await Permission.manageExternalStorage.request();
-    if (status.isGranted) {
-      setState(() => _granted = true);
-    } else if (status.isPermanentlyDenied) {
-      await openAppSettings();
-    }
+  Permission get _permission =>
+      MediaService.instance.device.hasAllFilesAccess ? Permission.manageExternalStorage : Permission.storage;
+
+  Future<void> _check() async {
+    final status = await _permission.status;
+    if (mounted) setState(() => _granted = status.isGranted);
+  }
+
+  Future<void> _request() async {
+    final status = await _permission.request();
+    if (status.isPermanentlyDenied) await openAppSettings();
+    await _check();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_checking) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    }
+    final granted = _granted;
+    if (granted == null) return const Scaffold(body: SizedBox.shrink());
+    if (granted) return const HomeScreen();
 
-    if (_granted) return const HomeScreen();
-
+    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
-      body: Center(
+      body: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.all(32.0),
+          padding: const EdgeInsets.all(32),
           child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(Icons.folder_off_outlined, size: 80,
-                  color: Theme.of(context).colorScheme.primary),
-              const SizedBox(height: 24),
-              Text('Storage Permission Required',
-                  style: Theme.of(context).textTheme.headlineSmall,
-                  textAlign: TextAlign.center),
-              const SizedBox(height: 12),
-              Text('This app needs access to manage your files and folders.',
-                  style: Theme.of(context).textTheme.bodyMedium,
-                  textAlign: TextAlign.center),
-              const SizedBox(height: 32),
-              FilledButton.icon(
-                onPressed: _requestPermission,
-                icon: const Icon(Icons.lock_open_outlined),
-                label: const Text('Grant Permission'),
+              const Spacer(),
+              Container(
+                width: 132,
+                height: 132,
+                decoration: BoxDecoration(
+                  gradient: AppColors.brandGradient,
+                  borderRadius: BorderRadius.circular(40),
+                  boxShadow: [
+                    BoxShadow(color: AppColors.brand.withValues(alpha: 0.45), blurRadius: 40, offset: const Offset(0, 18)),
+                  ],
+                ),
+                child: const Icon(Icons.folder_special_rounded, size: 68, color: Colors.white),
               ),
+              const SizedBox(height: 40),
+              Text('All your files,\nbeautifully organized',
+                  textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineSmall),
+              const SizedBox(height: 14),
+              Text(
+                'To show your photos, videos, music and documents, '
+                'File Manager needs access to all files on this phone.',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant, height: 1.5),
+              ),
+              const Spacer(),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 18),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                  ),
+                  onPressed: _request,
+                  child: const Text('Allow access', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text('Your files stay on your phone.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
             ],
           ),
         ),

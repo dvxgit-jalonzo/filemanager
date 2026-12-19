@@ -1,119 +1,109 @@
-import 'dart:io';
+import 'package:flutter/foundation.dart';
+
+import 'file_ops.dart';
+import 'settings_service.dart';
 
 enum ClipboardAction { copy, cut }
 
 class ClipboardItem {
-  final List<FileSystemEntity> entities;
+  ClipboardItem({required this.paths, required this.action});
+  final List<String> paths;
   final ClipboardAction action;
-
-  ClipboardItem({required this.entities, required this.action});
 }
 
-class ClipboardService {
-  static final ClipboardService instance = ClipboardService._();
+/// What a paste did, so a move can be undone.
+class PasteResult {
+  const PasteResult(this.message, {this.moves = const {}});
+  final String message;
+
+  /// For a move: new path → old path.
+  final Map<String, String> moves;
+}
+
+/// Copy / cut / paste across folders.
+class ClipboardService extends ChangeNotifier {
   ClipboardService._();
+  static final instance = ClipboardService._();
 
   ClipboardItem? _item;
 
   bool get hasItem => _item != null;
   ClipboardItem? get item => _item;
+  bool contains(String path) => _item?.paths.contains(path) ?? false;
 
-  void copy(List<FileSystemEntity> entities) {
-    _item = ClipboardItem(entities: entities, action: ClipboardAction.copy);
+  void copy(Iterable<String> paths) {
+    _item = ClipboardItem(paths: paths.toList(), action: ClipboardAction.copy);
+    notifyListeners();
   }
 
-  void cut(List<FileSystemEntity> entities) {
-    _item = ClipboardItem(entities: entities, action: ClipboardAction.cut);
+  void cut(Iterable<String> paths) {
+    _item = ClipboardItem(paths: paths.toList(), action: ClipboardAction.cut);
+    notifyListeners();
   }
 
-  void clear() => _item = null;
+  void clear() {
+    _item = null;
+    notifyListeners();
+  }
 
-  Future<PasteResult> paste(String destinationPath) async {
-    if (_item == null) return PasteResult(success: false, message: 'Nothing to paste');
+  /// Pastes into [destination].
+  Future<PasteResult> paste(String destination) async {
+    final item = _item;
+    if (item == null) return const PasteResult('Nothing to paste');
+    final moves = <String, String>{};
 
-    final results = <String>[];
+    var done = 0;
     final errors = <String>[];
+    final changed = <String>[];
 
-    for (final entity in _item!.entities) {
-      final name = entity.path.split('/').last;
-      final destPath = _resolveDestPath(destinationPath, name, entity);
-
+    for (final source in item.paths) {
+      final name = source.substring(source.lastIndexOf('/') + 1);
+      if (item.action == ClipboardAction.cut && source.substring(0, source.lastIndexOf('/')) == destination) {
+        continue; // already here
+      }
+      if (destination == source || destination.startsWith('$source/')) {
+        errors.add('$name: cannot put a folder inside itself');
+        continue;
+      }
+      final target = FileOps.uniquePath(destination, name);
       try {
-        if (_item!.action == ClipboardAction.copy) {
-          await _copyEntity(entity, destPath);
-          results.add(name);
+        if (item.action == ClipboardAction.copy) {
+          await FileOps.copyEntity(source, target);
         } else {
-          await entity.rename(destPath);
-          results.add(name);
+          await FileOps.moveEntity(source, target);
+          changed.add(source);
+          moves[target] = source;
         }
+        changed.add(target);
+        done++;
       } catch (e) {
         errors.add('$name: $e');
       }
     }
 
-    // Clear clipboard after cut
-    if (_item!.action == ClipboardAction.cut && errors.isEmpty) {
-      clear();
-    }
+    if (item.action == ClipboardAction.cut) _item = null;
+    await SettingsService.instance.favoritesMoved({for (final e in moves.entries) e.value: e.key});
+    await FileOps.changed(changed);
+    notifyListeners();
 
-    if (errors.isEmpty) {
-      return PasteResult(
-        success: true,
-        message: '${results.length} item(s) ${_item?.action == ClipboardAction.copy ? "copied" : "moved"}',
-      );
-    } else {
-      return PasteResult(
-        success: false,
-        message: '${errors.length} error(s): ${errors.first}',
-      );
-    }
+    final verb = item.action == ClipboardAction.copy ? 'copied' : 'moved';
+    final message = errors.isEmpty
+        ? '$done item${done == 1 ? '' : 's'} $verb'
+        : '$done $verb, ${errors.length} failed: ${errors.first}';
+    return PasteResult(message, moves: moves);
   }
 
-  String _resolveDestPath(String destDir, String name, FileSystemEntity entity) {
-    var targetPath = '$destDir/$name';
-    var counter = 1;
-
-    // Avoid overwriting — auto-rename if exists
-    while (FileSystemEntity.typeSync(targetPath) != FileSystemEntityType.notFound) {
-      final parts = name.split('.');
-      if (parts.length > 1 && entity is File) {
-        final ext = parts.last;
-        final base = parts.sublist(0, parts.length - 1).join('.');
-        targetPath = '$destDir/$base ($counter).$ext';
-      } else {
-        targetPath = '$destDir/$name ($counter)';
-      }
-      counter++;
+  /// Moves items back where they came from (Undo of a move).
+  Future<void> undoMoves(Map<String, String> moves) async {
+    final changed = <String>[];
+    for (final MapEntry(key: now, value: before) in moves.entries) {
+      try {
+        await FileOps.moveEntity(now, before);
+        changed..add(now)..add(before);
+      } catch (_) {}
     }
-
-    return targetPath;
-  }
-
-  Future<void> _copyEntity(FileSystemEntity entity, String destPath) async {
-    if (entity is File) {
-      await entity.copy(destPath);
-    } else if (entity is Directory) {
-      await _copyDirectory(entity, destPath);
-    }
-  }
-
-  Future<void> _copyDirectory(Directory source, String destPath) async {
-    final dest = Directory(destPath);
-    await dest.create(recursive: true);
-
-    await for (final entity in source.list()) {
-      final name = entity.path.split('/').last;
-      if (entity is File) {
-        await entity.copy('$destPath/$name');
-      } else if (entity is Directory) {
-        await _copyDirectory(entity, '$destPath/$name');
-      }
-    }
+    await SettingsService.instance.favoritesMoved(moves);
+    await FileOps.changed(changed);
   }
 }
 
-class PasteResult {
-  final bool success;
-  final String message;
-  PasteResult({required this.success, required this.message});
-}
