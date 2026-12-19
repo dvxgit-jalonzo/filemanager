@@ -3,7 +3,6 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
-    id("kotlin-android")
     id("dev.flutter.flutter-gradle-plugin")
 }
 
@@ -16,16 +15,12 @@ if (keystorePropertiesFile.exists()) {
 
 android {
     namespace = "net.alonzosystem.filemanager"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
     }
 
     signingConfigs {
@@ -43,8 +38,10 @@ android {
     }
 
     defaultConfig {
-        applicationId = "net.alonzosystem.filemanager"
-        minSdk = 30
+        // The app's id on Google Play and on phones; fixed once published.
+        // (namespace above is only the code's package and may differ.)
+        applicationId = "net.alonzosystem.filemanager.app"
+        minSdk = 26 // Android 8.0
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
@@ -59,4 +56,10 @@ android {
 
 flutter {
     source = "../.."
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
 }
