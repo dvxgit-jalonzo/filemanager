@@ -446,7 +446,10 @@ Future<void> showFileActions(
                   final err = await FileOps.openExternal(path);
                   if (err != null && context.mounted) showSnack(context, err);
                 }),
-              if (!isDir) tile(Icons.share_rounded, 'Share', () => FileOps.share([path])),
+              tile(Icons.share_rounded, 'Share', () async {
+                final err = await FileOps.share([path]);
+                if (err != null && context.mounted) showSnack(context, err, kind: ToastKind.error);
+              }),
               if (kind == FileKind.image)
                 tile(Icons.wallpaper_rounded, 'Set as wallpaper…', () async {
                   final ok = await MediaService.instance.setAs(path);

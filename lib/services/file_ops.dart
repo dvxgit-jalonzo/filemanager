@@ -207,10 +207,37 @@ class FileOps {
 
   static bool isFileSafe(String path) => FileSystemEntity.isFileSync(path);
 
-  static Future<void> share(Iterable<String> paths) async {
-    final files = paths.where(FileSystemEntity.isFileSync).map(XFile.new).toList();
-    if (files.isEmpty) return;
-    await SharePlus.instance.share(ShareParams(files: files));
+  /// Most files one share sends; a bigger folder is better sent as a ZIP.
+  static const shareLimit = 100;
+
+  /// Shares the files, and the files inside any folders. Returns a message
+  /// to show when nothing could be shared, or null when the share sheet opened.
+  static Future<String?> share(Iterable<String> paths) async {
+    final files = <String>[];
+    for (final path in paths) {
+      if (FileSystemEntity.isFileSync(path)) {
+        files.add(path);
+      } else if (FileSystemEntity.isDirectorySync(path)) {
+        try {
+          await for (final e in Directory(path).list(recursive: true, followLinks: false)) {
+            if (e is File && !e.uri.pathSegments.any((s) => s.startsWith('.'))) files.add(e.path);
+            if (files.length > shareLimit) break;
+          }
+        } on FileSystemException {
+          // A folder we can't read is skipped.
+        }
+      }
+      if (files.length > shareLimit) {
+        return 'Too many files to share at once. Compress to ZIP, then share the ZIP.';
+      }
+    }
+    if (files.isEmpty) return 'Nothing to share: the folder is empty';
+    try {
+      await SharePlus.instance.share(ShareParams(files: files.map(XFile.new).toList()));
+      return null;
+    } catch (_) {
+      return 'Could not open the share menu';
+    }
   }
 
   /// Opens with another app. Returns an error message, or null if it opened.

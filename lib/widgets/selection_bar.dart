@@ -46,7 +46,10 @@ class SelectionAppBar extends StatelessWidget implements PreferredSizeWidget {
         IconButton(
           tooltip: 'Share',
           icon: const Icon(Icons.share_rounded),
-          onPressed: () => FileOps.share(selected),
+          onPressed: () async {
+            final err = await FileOps.share(selected.toList());
+            if (err != null && context.mounted) showSnack(context, err, kind: ToastKind.error);
+          },
         ),
         IconButton(
           tooltip: 'Delete',
