@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../widgets/fast_scroller.dart';
+import '../widgets/view_options_sheet.dart';
 import '../models/file_kind.dart';
 import '../models/media_item.dart';
 import '../services/clipboard_service.dart';
@@ -165,51 +166,46 @@ class _BrowserScreenState extends State<BrowserScreen> {
   }
 
   void _showViewOptions() {
-    showModalBottomSheet(
-      context: context,
-      builder: (sheet) => ListenableBuilder(
-        listenable: _settings,
-        builder: (sheet, _) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('View', style: Theme.of(sheet).textTheme.titleMedium),
-                const SizedBox(height: 12),
-                SegmentedButton<bool>(
-                  segments: const [
-                    ButtonSegment(value: false, icon: Icon(Icons.view_list_rounded), label: Text('List')),
-                    ButtonSegment(value: true, icon: Icon(Icons.grid_view_rounded), label: Text('Grid')),
-                  ],
-                  selected: {_settings.gridView},
-                  onSelectionChanged: (s) => _settings.setGridView(s.first),
-                ),
-                const SizedBox(height: 20),
-                Text('Sort by', style: Theme.of(sheet).textTheme.titleMedium),
-                const SizedBox(height: 12),
-                SegmentedButton<SortBy>(
-                  segments: const [
-                    ButtonSegment(value: SortBy.name, label: Text('Name')),
-                    ButtonSegment(value: SortBy.date, label: Text('Date')),
-                    ButtonSegment(value: SortBy.size, label: Text('Size')),
-                  ],
-                  selected: {_settings.sortBy},
-                  onSelectionChanged: (s) => _settings.setSortBy(s.first),
-                ),
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Show hidden files'),
-                  value: _settings.showHidden,
-                  onChanged: _settings.setShowHidden,
-                ),
-              ],
-            ),
+    showViewOptions(
+      context,
+      title: 'View',
+      icon: Icons.tune_rounded,
+      listenable: _settings,
+      builder: (sheet) => [
+        OptionSection(
+          title: 'Layout',
+          child: ChoiceGrid<bool>(
+            value: _settings.gridView,
+            onChanged: _settings.setGridView,
+            choices: const [
+              Choice(false, 'List', icon: Icons.view_agenda_rounded),
+              Choice(true, 'Grid', icon: Icons.grid_view_rounded),
+            ],
           ),
         ),
-      ),
+        OptionSection(
+          title: 'Sort by',
+          child: ChoiceGrid<SortBy>(
+            value: _settings.sortBy,
+            onChanged: _settings.setSortBy,
+            choices: const [
+              Choice(SortBy.name, 'Name', icon: Icons.sort_by_alpha_rounded),
+              Choice(SortBy.date, 'Newest', icon: Icons.schedule_rounded),
+              Choice(SortBy.size, 'Largest', icon: Icons.data_usage_rounded),
+            ],
+          ),
+        ),
+        OptionSection(
+          title: 'Show',
+          child: OptionSwitch(
+            icon: Icons.visibility_rounded,
+            title: 'Hidden files',
+            subtitle: 'Names that start with a dot',
+            value: _settings.showHidden,
+            onChanged: _settings.setShowHidden,
+          ),
+        ),
+      ],
     );
   }
 

@@ -252,6 +252,15 @@ class MediaService {
     };
   }
 
+  /// Opens this app's page in the Play Store (to rate it).
+  Future<bool> openStorePage() async {
+    try {
+      return await _channel.invokeMethod<bool>('openStorePage') ?? false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   /// Opens Android's "Set as" menu for a picture: wallpaper (home, lock
   /// screen or both), contact photo, and whatever else the phone offers.
   Future<bool> setAs(String path) async {

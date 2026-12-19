@@ -5,12 +5,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 enum SortBy { name, date, size }
 
+/// Order of photos and videos in the gallery. Only [newest] and [oldest]
+/// are split into days.
+enum GallerySort { newest, oldest, largest, name }
+
 class SettingsService extends ChangeNotifier {
   static const _keySortBy = 'sort_by';
   static const _keyShowHidden = 'show_hidden';
   static const _keyThemeMode = 'theme_mode';
   static const _keyGridView = 'grid_view';
   static const _keyGalleryColumns = 'gallery_columns';
+  static const _keyGallerySort = 'gallery_sort';
   static const _keyUseTrash = 'use_trash';
   static const _keyFavorites = 'favorites';
   static const _keyVideoPositions = 'video_positions';
@@ -41,6 +46,9 @@ class SettingsService extends ChangeNotifier {
 
   int get galleryColumns => _prefs.getInt(_keyGalleryColumns) ?? 3;
   Future<void> setGalleryColumns(int value) => _set(() => _prefs.setInt(_keyGalleryColumns, value));
+
+  GallerySort get gallerySort => GallerySort.values.asNameMap()[_prefs.getString(_keyGallerySort)] ?? GallerySort.newest;
+  Future<void> setGallerySort(GallerySort value) => _set(() => _prefs.setString(_keyGallerySort, value.name));
 
   /// Deleting moves to the Trash instead of removing at once.
   bool get useTrash => _prefs.getBool(_keyUseTrash) ?? true;

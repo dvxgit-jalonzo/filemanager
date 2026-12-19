@@ -140,6 +140,8 @@ class MainActivity : AudioServiceActivity() {
 
                     "enterPip" -> result.success(enterPip())
 
+                    "openStorePage" -> result.success(openStorePage())
+
                     "setAs" -> {
                         val path = call.argument<String>("path") ?: ""
                         queryExecutor.execute {
@@ -285,6 +287,21 @@ class MainActivity : AudioServiceActivity() {
             }
         }
         return items
+    }
+
+    // ── Rate the app ───────────────────────────────────────────────
+
+    /** This app's Play Store page: in the Play Store app if there is one, else in the browser. */
+    private fun openStorePage(): Boolean {
+        val id = packageName
+        for (uri in listOf("market://details?id=$id", "https://play.google.com/store/apps/details?id=$id")) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return true
+            } catch (_: Exception) {
+            }
+        }
+        return false
     }
 
     // ── Set as wallpaper ───────────────────────────────────────────

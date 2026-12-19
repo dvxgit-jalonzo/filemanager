@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../widgets/fast_scroller.dart';
+import '../widgets/view_options_sheet.dart';
 import '../models/file_kind.dart';
 import '../models/media_item.dart';
 import '../services/file_ops.dart';
@@ -41,11 +42,15 @@ class _GalleryScreenState extends State<GalleryScreen> {
     super.initState();
     _load();
     FileEvents.instance.addListener(_load);
+    _settings.addListener(_onSettings);
   }
+
+  void _onSettings() => setState(() {});
 
   @override
   void dispose() {
     FileEvents.instance.removeListener(_load);
+    _settings.removeListener(_onSettings);
     super.dispose();
   }
 
@@ -61,43 +66,75 @@ class _GalleryScreenState extends State<GalleryScreen> {
 
   void _toggle(MediaItem m) => setState(() => _selected.contains(m.path) ? _selected.remove(m.path) : _selected.add(m.path));
 
-  void _setColumns() {
-    showModalBottomSheet(
-      context: context,
-      builder: (sheet) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Grid size', style: Theme.of(sheet).textTheme.titleMedium),
-              const SizedBox(height: 16),
-              SegmentedButton<int>(
-                segments: const [
-                  ButtonSegment(value: 2, label: Text('Large')),
-                  ButtonSegment(value: 3, label: Text('Medium')),
-                  ButtonSegment(value: 4, label: Text('Small')),
-                  ButtonSegment(value: 5, label: Text('Tiny')),
-                ],
-                selected: {_settings.galleryColumns},
-                onSelectionChanged: (s) {
-                  _settings.setGalleryColumns(s.first);
-                  setState(() {});
-                  Navigator.pop(sheet);
-                },
-              ),
+  void _showViewOptions() {
+    showViewOptions(
+      context,
+      title: 'View',
+      icon: Icons.tune_rounded,
+      listenable: _settings,
+      builder: (sheet) => [
+        OptionSection(
+          title: 'Grid size',
+          child: ChoiceGrid<int>(
+            value: _settings.galleryColumns,
+            onChanged: _settings.setGalleryColumns,
+            choices: [
+              for (final (cols, label) in const [(2, 'Large'), (3, 'Medium'), (4, 'Small'), (5, 'Tiny')])
+                Choice(cols, label, picture: (on) => GridPicture(columns: cols, selected: on)),
             ],
           ),
         ),
-      ),
+        OptionSection(
+          title: 'Sort by',
+          child: ChoiceGrid<GallerySort>(
+            value: _settings.gallerySort,
+            onChanged: _settings.setGallerySort,
+            choices: const [
+              Choice(GallerySort.newest, 'Newest', icon: Icons.arrow_downward_rounded),
+              Choice(GallerySort.oldest, 'Oldest', icon: Icons.arrow_upward_rounded),
+              Choice(GallerySort.largest, 'Largest', icon: Icons.data_usage_rounded),
+              Choice(GallerySort.name, 'Name', icon: Icons.sort_by_alpha_rounded),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        Text(
+          'Tip: pinch the grid with two fingers to change its size.',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 12, color: Theme.of(sheet).colorScheme.onSurfaceVariant),
+        ),
+      ],
     );
   }
+
+  // The items in the chosen order, worked out once per list and order.
+  List<MediaItem>? _sortedFrom;
+  GallerySort? _sortedBy;
+  List<MediaItem> _sorted = const [];
+
+  List<MediaItem> _inOrder(List<MediaItem> items) {
+    final sort = _settings.gallerySort;
+    if (identical(items, _sortedFrom) && sort == _sortedBy) return _sorted;
+    _sortedFrom = items;
+    _sortedBy = sort;
+    return _sorted = switch (sort) {
+      GallerySort.newest => items, // as queried
+      GallerySort.oldest => items.reversed.toList(),
+      GallerySort.largest => List.of(items)..sort((a, b) => b.size.compareTo(a.size)),
+      GallerySort.name => List.of(items)..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase())),
+    };
+  }
+
+  String _labelFor(MediaItem m) => switch (_settings.gallerySort) {
+        GallerySort.newest || GallerySort.oldest => monthLabel(m.modified),
+        GallerySort.largest => formatBytes(m.size),
+        GallerySort.name => m.name.isEmpty ? '' : m.name.substring(0, 1).toUpperCase(),
+      };
 
   @override
   Widget build(BuildContext context) {
     final title = widget.title ?? widget.category.label;
-    final items = _items;
+    final items = _items == null ? null : _inOrder(_items!);
     final selecting = _selected.isNotEmpty;
 
     Widget timeline() => items == null
@@ -112,16 +149,15 @@ class _GalleryScreenState extends State<GalleryScreen> {
                 onRefresh: _load,
                 child: _Timeline(
                   items: items,
+                  byDay: _settings.gallerySort == GallerySort.newest || _settings.gallerySort == GallerySort.oldest,
+                  labelOf: _labelFor,
                   columns: _settings.galleryColumns,
                   selected: _selected,
                   onTap: (m) => selecting ? _toggle(m) : openFile(context, m, siblings: items),
                   onSelectionChanged: (next) => setState(() => _selected
                     ..clear()
                     ..addAll(next)),
-                  onColumnsChanged: (c) {
-                    _settings.setGalleryColumns(c);
-                    setState(() {});
-                  },
+                  onColumnsChanged: _settings.setGalleryColumns,
                 ),
               );
 
@@ -141,7 +177,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
         : null;
 
     final actions = [
-      IconButton(icon: const Icon(Icons.grid_view_rounded), tooltip: 'Grid size', onPressed: _setColumns),
+      IconButton(icon: const Icon(Icons.tune_rounded), tooltip: 'View', onPressed: _showViewOptions),
     ];
 
     return PopScope(
@@ -196,6 +232,8 @@ class _GalleryScreenState extends State<GalleryScreen> {
 class _Timeline extends StatefulWidget {
   const _Timeline({
     required this.items,
+    required this.byDay,
+    required this.labelOf,
     required this.columns,
     required this.selected,
     required this.onTap,
@@ -204,6 +242,12 @@ class _Timeline extends StatefulWidget {
   });
 
   final List<MediaItem> items;
+
+  /// Split into days with a header each (when sorted by date).
+  final bool byDay;
+
+  /// The fast scroller's bubble for an item.
+  final String Function(MediaItem) labelOf;
   final int columns;
   final Set<String> selected;
   final ValueChanged<MediaItem> onTap;
@@ -327,6 +371,7 @@ class _TimelineState extends State<_Timeline> {
   // and no correcting.
   List<MediaItem>? _rowsItems;
   int _rowsColumns = 0;
+  bool? _rowsByDay;
   List<_Row> _rows = const [];
 
   static const _headerExtent = 48.0;
@@ -334,10 +379,16 @@ class _TimelineState extends State<_Timeline> {
   static const _gap = 3.0;
   static const _sidePadding = 4.0;
 
-  List<_Row> _rowsFor(List<MediaItem> items, int columns) {
-    if (identical(items, _rowsItems) && columns == _rowsColumns) return _rows;
+  List<_Row> _rowsFor(List<MediaItem> items, int columns, bool byDay) {
+    if (identical(items, _rowsItems) && columns == _rowsColumns && byDay == _rowsByDay) return _rows;
     final rows = <_Row>[];
-    var i = 0;
+    if (!byDay) {
+      rows.add(const _Row.spacer());
+      for (var r = 0; r < items.length; r += columns) {
+        rows.add(_Row.tiles(r, (r + columns).clamp(0, items.length)));
+      }
+    }
+    var i = byDay ? 0 : items.length;
     while (i < items.length) {
       final label = dayLabel(items[i].modified);
       var end = i + 1;
@@ -353,6 +404,7 @@ class _TimelineState extends State<_Timeline> {
     rows.add(const _Row.footer());
     _rowsItems = items;
     _rowsColumns = columns;
+    _rowsByDay = byDay;
     _offsetsWidth = -1;
     return _rows = rows;
   }
@@ -363,6 +415,7 @@ class _TimelineState extends State<_Timeline> {
         _RowKind.header => _headerExtent,
         _RowKind.tiles => _tileSize(width, columns) + _gap,
         _RowKind.footer => _footerExtent,
+        _RowKind.spacer => 8,
       };
 
   // The grid's width, as last laid out.
@@ -394,7 +447,7 @@ class _TimelineState extends State<_Timeline> {
     }
     // The first tile at or after that row.
     for (var r = lo; r < _rows.length; r++) {
-      if (_rows[r].kind == _RowKind.tiles) return monthLabel(_rowsItems![_rows[r].start].modified);
+      if (_rows[r].kind == _RowKind.tiles) return widget.labelOf(_rowsItems![_rows[r].start]);
     }
     return null;
   }
@@ -404,7 +457,7 @@ class _TimelineState extends State<_Timeline> {
     final items = widget.items;
     final columns = widget.columns;
     final selecting = widget.selected.isNotEmpty;
-    final rows = _rowsFor(items, columns);
+    final rows = _rowsFor(items, columns, widget.byDay);
     final theme = Theme.of(context);
     final radius = columns <= 2 ? 16.0 : (columns >= 5 ? 4.0 : 8.0);
 
@@ -430,7 +483,7 @@ class _TimelineState extends State<_Timeline> {
               itemBuilder: (context, index) {
                 final row = rows[index];
                 switch (row.kind) {
-                  case _RowKind.footer:
+                  case _RowKind.footer || _RowKind.spacer:
                     return const SizedBox.shrink();
                   case _RowKind.header:
                     return Padding(
@@ -483,7 +536,7 @@ class _TimelineState extends State<_Timeline> {
   }
 }
 
-enum _RowKind { header, tiles, footer }
+enum _RowKind { header, tiles, footer, spacer }
 
 /// One row of the gallery grid.
 class _Row {
@@ -493,6 +546,12 @@ class _Row {
         end = 0;
   const _Row.tiles(this.start, this.end)
       : kind = _RowKind.tiles,
+        label = null,
+        count = null;
+  const _Row.spacer()
+      : kind = _RowKind.spacer,
+        start = 0,
+        end = 0,
         label = null,
         count = null;
   const _Row.footer()
